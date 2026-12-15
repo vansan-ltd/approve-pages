@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>かがすた速報の配信</title>
+<!--
+  かがすた速報（輝くスタッフ選手権）の配信を承認する画面。
+  承認のメールのリンクから開かれる。リンクは DB の public.kagasta_make_link() が作る。
+  このページは何も変えない。「配信する」「取り消す」を押したときだけ、
+  EF kagasta-approve に POST して、そこで署名を確かめてから実行する。
+  Supabase は EF が返す HTML を文字に書き換えるので、画面はここ（GitHub Pages）に置く。
+  2026-12-15 に tfir1031-hash/vansan-daily-reports から移した（退職で個人のアカウントが消えるため）。
+-->
+<style>
+  :root { color-scheme: light dark; --bar:#FF6600; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px 16px; background:#fff; color:#1a1a1a; line-height:1.75;
+         font-family:-apple-system,"Segoe UI","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif; }
+  @media (prefers-color-scheme: dark) {
+    body { background:#141414; color:#ececec; }
+    .card { background:#1e1e1e; }
+  }
+  .card { max-width:520px; margin:0 auto; background:#fafafa; border-radius:14px;
+          padding:22px 20px; border-left:6px solid var(--bar); }
+  h1 { font-size:20px; margin:0 0 14px; }
+  p { margin:10px 0; font-size:15px; }
+  .sub { font-size:13px; opacity:.7; margin-top:18px; }
+  .btn { display:block; width:100%; padding:16px; margin:20px 0 0; font-size:17px; font-weight:700;
+         border:0; border-radius:10px; background:#FF6600; color:#fff; cursor:pointer;
+         font-family:inherit; }
+  .btn.danger { background:#B3261E; }
+  .btn:disabled { opacity:.5; cursor:default; }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <h1 id="title">読み込んでいます</h1>
+  <div id="body"></div>
+</div>
+<script>
+(function () {
+  var EF = "https://wgjiqmjrstnllvnvjwqi.supabase.co/functions/v1/kagasta-approve";
+  var WD = ["日","月","火","水","木","金","土"];
+  var q = new URLSearchParams(location.search);
+  var d = q.get("d") || "", a = q.get("a") || "", e = q.get("e") || "", s = (q.get("s") || "").toLowerCase();
+
+  var elTitle = document.getElementById("title");
+  var elBody  = document.getElementById("body");
+  var elCard  = document.getElementById("card");
+
+  // 字は全部 textContent で入れる（EF の返事をそのまま HTML にしない）
+  function para(text, cls) {
+    var p = document.createElement("p");
+    if (cls) p.className = cls;
+    p.textContent = text;
+    return p;
+  }
+  function show(title, nodes, color) {
+    elTitle.textContent = title;
+    elBody.textContent = "";
+    for (var i = 0; i < nodes.length; i++) if (nodes[i]) elBody.appendChild(nodes[i]);
+    if (color) elCard.style.borderLeftColor = color;
+  }
+  function jpDate(v) {
+    var p = v.split("-");
+    if (p.length !== 3) return v;
+    var dt = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+    return (+p[1]) + "/" + (+p[2]) + "(" + WD[dt.getUTCDay()] + ")";
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !/^(approve|discard)$/.test(a)
+      || !/^\d{1,12}$/.test(e) || !/^[0-9a-f]{64}$/.test(s)) {
+    show("リンクが正しくありません",
+         [para("届いたリンクをそのまま押してください。URLを書き換えると開けません。")], "#B3261E");
+    return;
+  }
+  if (Math.floor(Date.now() / 1000) > Number(e)) {
+    show("リンクの期限が切れています",
+         [para(jpDate(d) + " の速報のリンクは期限切れです。"),
+          para("まだ配信していなければ、Claudeに言えば新しいリンクを出せます。")], "#B26A00");
+    return;
+  }
+
+  var isApprove = (a === "approve");
+  var askTitle = isApprove ? (jpDate(d) + " の速報を配信しますか") : (jpDate(d) + " の下書きを取り消しますか");
+
+  function button(label) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn" + (isApprove ? "" : " danger");
+    b.textContent = label;
+    return b;
+  }
+
+  function ask(note, color) {
+    var btn = button(isApprove ? "配信する" : "取り消す");
+    btn.addEventListener("click", function () { go(btn); });
+    show(askTitle, [
+      note ? para(note) : null,
+      para(isApprove ? "押すと直営16店のホスナビ「VANSAN通信」に出ます。"
+                     : "押すと下書きが消えます。文面は作り直しになります。"),
+      btn,
+      para(isApprove ? "まだ配信していません。このまま閉じれば何も起きません。"
+                     : "まだ消えていません。このまま閉じれば下書きは残ります。", "sub")
+    ], color || "#FF6600");
+  }
+
+  function fetchT(url, opt, ms) {
+    var ctl = ("AbortController" in window) ? new AbortController() : null;
+    if (ctl) opt.signal = ctl.signal;
+    var t = setTimeout(function () { if (ctl) ctl.abort(); }, ms);
+    return fetch(url, opt).finally(function () { clearTimeout(t); });
+  }
+
+  function go(btn) {
+    btn.disabled = true;
+    btn.textContent = "送信中";
+    fetchT(EF, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify({ d: d, a: a, e: e, s: s })
+    }, 20000)
+    .then(function (r) {
+      return r.text().then(function (t) {
+        var j = null;
+        try { j = JSON.parse(t); } catch (x) { j = null; }
+        if (!j || typeof j !== "object") throw new Error("not json " + r.status);
+        return { st: r.status, j: j };
+      });
+    })
+    .then(function (res) {
+      var j = res.j;
+      if (j.ok) {
+        show(String(j.title || "完了しました"),
+             [para(String(j.message || "")), j.sub ? para(String(j.sub), "sub") : null], "#1F6FD6");
+      } else {
+        show(String(j.title || "できませんでした"),
+             [para(String(j.message || ("エラー " + res.st)))], "#B26A00");
+      }
+    })
+    .catch(function () {
+      // 返事が読めなかった＝配信されたかどうかは分からない。二重に配信されることは無い（DB 側で弾く）
+      ask("返事を受け取れませんでした。配信されたかどうかは分かりません。もう一度押しても二重には配信されません。",
+          "#B3261E");
+    });
+  }
+
+  ask(null);
+})();
+</script>
+</body>
+</html>
