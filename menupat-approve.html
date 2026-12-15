@@ -36,7 +36,8 @@
   var EF = "https://wgjiqmjrstnllvnvjwqi.supabase.co/functions/v1/menupat-approve";
   var COLOR = { ask: "#1565c0", ok: "#2e7d32", err: "#b71c1c" };
 
-  var q = new URLSearchParams(location.search);
+  // 署名は # の後ろで受ける（GitHub に送られず、アクセスの記録に残らない）。古い形の ? も読む。
+  var q = new URLSearchParams(location.hash.length > 1 ? location.hash.slice(1) : location.search);
   var P = { i: q.get("i") || "", a: q.get("a") || "", e: q.get("e") || "", s: (q.get("s") || "") };
 
   var elTitle = document.getElementById("title");
@@ -98,14 +99,26 @@
            "&e=" + encodeURIComponent(P.e) + "&s=" + encodeURIComponent(P.s);
   }
 
+  // 応答が JSON で読めない（Supabase の門の 5xx など）ときは unknown を立てる
   function readJson(r) {
-    return r.json().then(function (j) { return j || {}; }, function () { return {}; });
+    return r.json().then(function (j) { return j || { unknown: true }; },
+                         function () { return { unknown: true }; });
+  }
+  // 20秒で打ち切る
+  function fetchT(url, opt) {
+    if (typeof AbortController === "undefined") return fetch(url, opt);
+    var ac = new AbortController();
+    var tm = setTimeout(function () { ac.abort(); }, 20000);
+    opt.signal = ac.signal;
+    return fetch(url, opt).then(function (r) { clearTimeout(tm); return r; },
+                                function (e) { clearTimeout(tm); throw e; });
   }
 
   // 1段目＝確認（GET。V-one は変わらない）
-  fetch(confirmUrl(), { method: "GET", headers: { "Accept": "application/json" }, cache: "no-store" })
+  fetchT(confirmUrl(), { method: "GET", headers: { "Accept": "application/json" }, cache: "no-store" })
     .then(readJson)
     .then(function (d) {
+      if (d.unknown) { throw new Error("unknown"); }
       if (d.ok !== true) { fail(d.title, d.message); return; }
       if (d.code === "already") {
         frame("もう決まっています", "ok");
@@ -133,7 +146,7 @@
   function go(b) {
     b.disabled = true;
     b.textContent = "送信中";
-    fetch(EF, {
+    fetchT(EF, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
       body: JSON.stringify(P),
@@ -141,6 +154,7 @@
     })
       .then(readJson)
       .then(function (d) {
+        if (d.unknown) { throw new Error("unknown"); }
         if (d.ok !== true) { fail(d.title, d.message); return; }
         if (d.code === "already") {
           frame("もう決まっています", "ok");
@@ -158,7 +172,7 @@
       .catch(function () {
         b.disabled = false;
         b.textContent = verb;
-        para("通信に失敗しました。V-one に入ったかどうかは分かりません。このページを開き直すと、いまの状態が出ます。", "warn");
+        para("返事を受け取れませんでした。V-one に入ったかどうかは分かりません。このページを開き直すと、いまの状態が出ます。", "warn");
       });
   }
 })();
