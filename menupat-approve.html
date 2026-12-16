@@ -142,6 +142,12 @@
       fail("いま確認できません", "V-one は1行も変わっていません。電波を確かめて、このページを開き直してください。");
     });
 
+  // V-one に入る日（JST）。毎朝 05:50 に入るので、いつからの日が過ぎていれば次の 05:50 の日になる
+  function applyDay(eff, nowMs) {
+    var next = new Date(nowMs + 9 * 3600000 + (18 * 60 + 10) * 60000).toISOString().slice(0, 10);
+    return String(eff || "") > next ? String(eff) : next;
+  }
+
   // 2段目＝効かせる（POST）
   function go(b) {
     b.disabled = true;
@@ -163,10 +169,11 @@
         }
         frame(isApprove ? "承認しました" : "見送りました", "ok");
         if (d.code === "done") rows(d);
-        para(d.message);
         if (isApprove && d.code === "done") {
-          para("間違って押したときは、" + String(d.effective_from || "") + " の朝 05:50 までに" +
-               "この行（id " + P.i + "）の取り消しが要ります。その朝を過ぎると V-one に入ります。");
+          para("V-one に入るのは " + applyDay(d.effective_from, Date.now()) + " の朝 05:50 です。" +
+               "それより前なら取り消せます（取り消すときの番号：" + P.i + "）。");
+        } else {
+          para(d.message);
         }
       })
       .catch(function () {
