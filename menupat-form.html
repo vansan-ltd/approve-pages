@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>メニューパターンの変更を出す</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px 16px; background:#f5f5f5; color:#222; line-height:1.7;
+         font-family:"Meiryo UI","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif; }
+  .w { max-width:560px; margin:0 auto 20px; background:#fff; border-radius:8px; overflow:hidden;
+       box-shadow:0 1px 4px rgba(0,0,0,.15); }
+  h1 { margin:0; background:#1565c0; color:#fff; padding:16px 20px; font-size:17px; }
+  h2 { margin:0; padding:16px 20px 0; font-size:16px; }
+  .c { padding:20px; }
+  .f { margin:0 0 22px; border:0; padding:0; min-width:0; }
+  .l { display:block; font-size:15px; font-weight:bold; margin-bottom:6px; padding:0; }
+  select, input[type=date] { width:100%; min-height:48px; font-size:16px; padding:8px 12px; border:1px solid #888;
+       border-radius:6px; background:#fff; color:#222; font-family:inherit; }
+  input[type=date] { -webkit-appearance:none; appearance:none; min-width:0; }
+  input[type=date]::-webkit-date-and-time-value { text-align:left; }
+  .now { font-size:14px; margin:8px 0 0; }
+  .ps { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .ps label { display:flex; align-items:center; gap:8px; min-height:52px; padding:4px 12px; line-height:1.25; border:1px solid #888;
+       border-radius:6px; font-size:16px; cursor:pointer; }
+  .ps small { display:block; font-size:12px; }
+  .ps input { width:20px; height:20px; margin:0; accent-color:#1565c0; flex:none; }
+  .ps label.on { border-color:#1565c0; box-shadow:inset 0 0 0 1px #1565c0; background:#eaf2fc; font-weight:bold; }
+  .ps label.off { color:#5f5f5f; background:#f2f2f2; border-color:#ccc; cursor:default; }
+  p { font-size:14px; margin:8px 0; }
+  .warn { background:#fff8e1; padding:12px 14px; border-radius:6px; }
+  .f .err { margin:8px 0 0; font-size:15px; }
+  .f.bad select, .f.bad input[type=date], .f.bad .ps label:not(.off) { border-color:#b71c1c; box-shadow:inset 0 0 0 1px #b71c1c; }
+  .err { background:#fdecea; color:#8e1b1b; padding:12px 14px; border-radius:6px; }
+  button { display:block; width:100%; font-size:16px; min-height:52px; padding:12px 24px; margin-top:16px; border:0;
+       border-radius:6px; color:#fff; background:#1565c0; cursor:pointer; font-family:inherit; }
+  button.sub { background:#fff; color:#1565c0; border:1px solid #1565c0; }
+  button:disabled { opacity:.5; cursor:default; }
+  :focus-visible { outline:3px solid #0d47a1; outline-offset:2px; }
+  table { border-collapse:collapse; width:100%; margin:12px 0; }
+  th, td { border:1px solid #ddd; padding:8px 10px; text-align:left; font-size:15px; vertical-align:top; }
+  th { background:#fafafa; width:34%; font-weight:normal; white-space:nowrap; }
+  ul { list-style:none; margin:0; padding:8px 20px 20px; }
+  li { border-top:1px solid #ddd; padding:10px 0; font-size:14px; }
+  li:first-child { border-top:0; }
+  li b { font-size:15px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main class="w">
+  <h1 id="title" tabindex="-1">読み込んでいます</h1>
+  <div class="c" id="msg" role="status" hidden></div>
+  <form class="c" id="form" hidden novalidate>
+    <div class="f"><label class="l" for="by">お名前</label><select id="by"></select></div>
+    <div class="f"><label class="l" for="store">お店</label><select id="store"></select><p class="now" id="now" hidden></p></div>
+    <fieldset class="f"><legend class="l">変える先</legend><div class="ps" id="ps"></div></fieldset>
+    <div class="f"><label class="l" for="from">いつから</label><input type="date" id="from"><p class="now" id="when" hidden></p></div>
+    <p class="err" id="err" role="alert" hidden></p>
+    <button type="submit" id="next">内容を確認する</button>
+  </form>
+  <div class="c" id="check" hidden></div>
+</main>
+<section class="w" id="listbox" hidden>
+  <h2>最近の変更</h2>
+  <ul id="list"></ul>
+</section>
+<script>
+(function () {
+  "use strict";
+  var EF = "https://wgjiqmjrstnllvnvjwqi.supabase.co/functions/v1/menupat-form";
+  var PATTERNS = ["住宅", "ロード", "施設高", "食べ放題", "バカロ", "トライアル"];
+  var STATUS = { pending: "土田さんの承認待ち", approved: "承認済み（これから V-one に入ります）", needs_review: "止まっています。大山さんに知らせてください",
+                 applied: "V-one に入りました", applied_override: "V-one に入りました", needs_override: "V-one に入りました",
+                 rejected: "変えないことになりました", superseded: "あとから出た内容に置き換わりました" };
+  var KEY = new URLSearchParams(location.hash.slice(1)).get("k") || "";
+  var D = null;
+  function $(id) { return document.getElementById(id); }
+  function el(tag, text, cls) {
+    var n = document.createElement(tag);
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    if (cls) n.className = cls;
+    return n;
+  }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+  function title(t, color) { $("title").textContent = t; $("title").style.background = color || "#1565c0"; }
+  function show(id) { ["msg", "form", "check"].forEach(function (x) { $(x).hidden = x !== id; }); }
+  function fail(t, m) { title(t, "#b71c1c"); clear($("msg")); $("msg").appendChild(el("p", m)); show("msg"); }
+  function day(s) { return s + "（" + "日月火水木金土".charAt(new Date(s + "T00:00:00Z").getUTCDay()) + "）"; }
+  function jst(ms) { return new Date(ms + 9 * 3600000).toISOString(); }
+  // 承認のお願いが土田さんに届く日（毎朝 6:10）と、V-one に入る日（毎朝 5:50）
+  function mailDay(ms) { return jst(ms + (17 * 60 + 50) * 60000).slice(0, 10); }
+  function applyDay(eff, ms) {
+    var n = new Date(Date.parse(mailDay(ms) + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
+    return eff > n ? eff : n;
+  }
+
+  function call(body) {
+    body.k = KEY;
+    var ac = new AbortController(), tm = setTimeout(function () { ac.abort(); }, 20000);
+    return fetch(EF, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+                       cache: "no-store", signal: ac.signal })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { clearTimeout(tm); return j; }, function (e) { clearTimeout(tm); throw e; });
+  }
+
+  function storeOf(c) { return D.stores.filter(function (s) { return s.c === c; })[0]; }
+  function picked() { var r = document.querySelector("input[name=p]:checked"); return r ? r.value : ""; }
+
+  function fillStores() {
+    var sel = $("store"), keep = sel.value, by = $("by").value;
+    clear(sel);
+    sel.appendChild(new Option("選んでください", ""));
+    function group(label, rows) {
+      if (!rows.length) return;
+      var g = document.createElement("optgroup");
+      g.label = label;
+      rows.forEach(function (s) { g.appendChild(new Option(s.c + " " + s.n, s.c)); });
+      sel.appendChild(g);
+    }
+    var mine = D.stores.filter(function (s) { return by && s.sv === by; });
+    var rest = D.stores.filter(function (s) { return !by || s.sv !== by; });
+    group("担当のお店", mine);
+    group(mine.length ? "ほかのお店" : "お店", rest);
+    sel.value = keep;
+    if (sel.selectedIndex < 0) sel.value = "";
+  }
+
+  function refresh() {
+    var s = storeOf($("store").value);
+    var open = s ? D.changes.filter(function (c) { return c.c === s.c && (c.st === "pending" || c.st === "approved"); }) : [];
+    $("now").hidden = !s;
+    $("now").classList.toggle("warn", !!open.length);
+    if (s) {
+      $("now").textContent = "いま：" + (s.now || "まだ入っていません") + open.map(function (c) {
+        return "\n" + day(c.eff) + "から「" + c["new"] + "」に変える内容が、もう出ています（" + (c.st === "pending" ? "承認待ち" : "承認済み") + "）。";
+      }).join("");
+      $("now").style.whiteSpace = "pre-line";
+    }
+    Array.prototype.forEach.call(document.querySelectorAll("input[name=p]"), function (r) {
+      var same = !!s && s.now === r.value && !open.length;
+      r.disabled = same;
+      if (same) r.checked = false;
+      r.parentNode.className = same ? "off" : (r.checked ? "on" : "");
+      r.nextSibling.textContent = r.value;
+      if (same) r.nextSibling.appendChild(el("small", "いま"));
+    });
+    var f = $("from").value;
+    $("when").hidden = !f;
+    if (f) $("when").textContent = "V-one に入るのは、いちばん早くて " + day(applyDay(f, Date.now())) + " の朝です。";
+    $("err").hidden = true;
+    Array.prototype.forEach.call(document.querySelectorAll(".f.bad"), function (x) {
+      x.classList.remove("bad");
+      Array.prototype.forEach.call(x.querySelectorAll("[aria-invalid]"), function (y) {
+        y.removeAttribute("aria-invalid"); y.removeAttribute("aria-describedby");
+      });
+    });
+  }
+
+  function list() {
+    clear($("list"));
+    D.changes.forEach(function (c) {
+      var li = el("li");
+      li.appendChild(el("b", c.n + " → " + c["new"]));
+      li.appendChild(el("div", day(c.eff) + "から　出した人：" + (c.by || "不明")));
+      li.appendChild(el("div", STATUS[c.st] || c.st));
+      $("list").appendChild(li);
+    });
+    $("listbox").hidden = !D.changes.length;
+  }
+
+  function start(keepBy) {
+    title("メニューパターンの変更を出す");
+    var names = [];
+    D.stores.forEach(function (s) { if (s.sv && names.indexOf(s.sv) < 0) names.push(s.sv); });
+    names.sort(function (a, b) { return a.localeCompare(b, "ja"); });
+    if (names.indexOf("大山") < 0) names.push("大山");
+    clear($("by"));
+    $("by").appendChild(new Option("選んでください", ""));
+    names.forEach(function (n) { $("by").appendChild(new Option(n, n)); });
+    var saved = keepBy || "";
+    try { saved = saved || localStorage.getItem("menupat_by") || ""; } catch (e) { /* 使えない端末 */ }
+    if (names.indexOf(saved) >= 0) $("by").value = saved;
+    $("store").value = "";
+    $("from").value = "";
+    clear($("ps"));
+    PATTERNS.forEach(function (p) {
+      var l = el("label"), r = el("input");
+      r.type = "radio"; r.name = "p"; r.value = p;
+      r.addEventListener("change", refresh);
+      l.appendChild(r); l.appendChild(el("span", p));
+      $("ps").appendChild(l);
+    });
+    fillStores(); refresh(); list(); show("form");
+  }
+
+  function load(keepBy) {
+    return call({ op: "load" }).then(function (j) {
+      if (!j || j.ok !== true) { fail("開けません", (j && j.ok === false && j.message) || "少し時間をおいて、開き直してください。"); return; }
+      D = j; start(keepBy);
+    }).catch(function () { fail("開けません", "電波を確かめて、このページを開き直してください。"); });
+  }
+
+  $("by").addEventListener("change", function () { fillStores(); refresh(); });
+  $("store").addEventListener("change", refresh);
+  $("from").addEventListener("change", refresh);
+
+  $("form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var v = { by: $("by").value, store: $("store").value, pattern: picked(), from: $("from").value };
+    var miss = !v.by ? ["お名前を選んでください。", "by"] : !v.store ? ["お店を選んでください。", "store"] :
+               !v.pattern ? ["変える先を選んでください。", "ps"] : !v.from ? ["いつからの日付を選んでください。", "from"] : null;
+    if (miss) {
+      refresh();
+      var t = miss[1] === "ps" ? document.querySelector("input[name=p]:not(:disabled)") : $(miss[1]);
+      var f = t.closest(".f");
+      f.appendChild($("err")); f.classList.add("bad");
+      t.setAttribute("aria-invalid", "true"); t.setAttribute("aria-describedby", "err");
+      $("err").textContent = miss[0]; $("err").hidden = false;
+      t.focus({ preventScroll: true }); f.scrollIntoView({ block: "center" });
+      return;
+    }
+    confirmView(v);
+  });
+
+  function confirmView(v) {
+    var s = storeOf(v.store), box = $("check");
+    clear(box);
+    title("この内容で出しますか");
+    var t = el("table");
+    [["お店", s.n], ["いま", s.now || "まだ入っていません"], ["変える先", v.pattern], ["いつから", day(v.from)], ["お名前", v.by]].forEach(function (r) {
+      var tr = el("tr"); var th = el("th", r[0]); th.scope = "row";
+      tr.appendChild(th); tr.appendChild(el("td", r[1])); t.appendChild(tr);
+    });
+    box.appendChild(t);
+    var e = el("p", "", "err"); e.setAttribute("role", "alert"); e.hidden = true; box.appendChild(e);
+    var go = el("button", "土田さんに承認をお願いする"); go.type = "button";
+    var back = el("button", "書き直す", "sub"); back.type = "button";
+    box.appendChild(go); box.appendChild(back);
+    back.addEventListener("click", function () { title("メニューパターンの変更を出す"); list(); show("form"); });
+    go.addEventListener("click", function () {
+      go.disabled = back.disabled = true; go.textContent = "送っています"; e.hidden = true;
+      call({ op: "submit", store: v.store, pattern: v.pattern, from: v.from, by: v.by }).then(function (j) {
+        if (!j || j.ok !== true) throw { message: j && j.ok === false && j.message };
+        try { localStorage.setItem("menupat_by", v.by); } catch (x) { /* 使えない端末 */ }
+        done(v, s, j.wait);
+      }).catch(function (x) {
+        go.disabled = back.disabled = false; go.textContent = "土田さんに承認をお願いする";
+        var known = x && x.message && !(x instanceof Error) && x.name !== "AbortError";
+        e.textContent = known ? x.message : "送れたかどうか分かりません。もう一度押してください。もう出ていれば、二重にはなりません。";
+        e.hidden = false;
+      });
+    });
+    $("listbox").hidden = true;
+    show("check"); $("title").focus();
+  }
+
+  function done(v, s, wait) {
+    var now = Date.now(), box = $("check");
+    clear(box);
+    title("出しました", "#2e7d32");
+    box.appendChild(el("p", s.n + "を、" + day(v.from) + "から「" + v.pattern + "」に変える内容を出しました。"));
+    // 新しいお願いは1回に20件までしか出ない（menupat_mail_targets）。超えたら日にちを約束しない
+    if (wait > 20) box.appendChild(el("p", "承認待ちが多いので、土田さんへの承認のお願いは、毎朝 6:10 に順番に届きます。V-one に入るのは、承認のあとです。"));
+    else box.appendChild(el("p", day(mailDay(now)) + "の朝 6:10 に、土田さんへ承認のお願いが届きます。V-one に入るのは、承認のあと、いちばん早くて " + day(applyDay(v.from, now)) + " の朝です。"));
+    box.appendChild(el("p", "メニュー・POP・のぼり・アスピットの変更は、このページでは頼めません。いままでどおり Teams で土田さんにお願いしてください。", "warn"));
+    box.appendChild(el("p", "内容を間違えたときは、正しい内容をもう一度出して、前の分が間違いだと Teams で土田さんに知らせてください。"));
+    var again = el("button", "ほかのお店も出す", "sub"); again.type = "button";
+    again.addEventListener("click", function () { again.disabled = true; load(v.by); });
+    box.appendChild(again);
+    list(); show("check"); $("title").focus();
+    call({ op: "load" }).then(function (j) { if (j && j.ok === true) { D = j; list(); } }).catch(function () { /* 下の一覧だけ古いまま */ });
+  }
+
+  if (!/^[0-9a-f]{32}$/.test(KEY)) { fail("開けません", "Teams に貼ってあるリンクから開き直してください。"); return; }
+  load();
+})();
+</script>
+</body>
+</html>
